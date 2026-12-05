@@ -1,7 +1,32 @@
 import { createServer, request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
-import { pipeline } from 'node:stream';
+import { pipeline, Transform } from 'node:stream';
 import { checkServerIdentity } from 'node:tls';
+
+const accountMenuStyle = '<style>[role="menu"][class*="_signedOutMenu"] [role="menuitem"]:has([data-icon="user-outline"]) { display: none !important; }</style>';
+
+function hideAccountSignIn() {
+  const endHead = Buffer.from('</head>');
+  const style = Buffer.from(accountMenuStyle);
+  let pending = Buffer.alloc(0);
+  let inserted = false;
+  return new Transform({
+    transform(chunk, _, done) {
+      if (inserted) return done(null, chunk);
+      const data = Buffer.concat([pending, chunk]);
+      const at = data.indexOf(endHead);
+      if (at !== -1) {
+        inserted = true;
+        pending = Buffer.alloc(0);
+        return done(null, Buffer.concat([data.subarray(0, at), style, data.subarray(at)]));
+      }
+      const split = Math.max(0, data.length - endHead.length + 1);
+      pending = data.subarray(split);
+      done(null, data.subarray(0, split));
+    },
+    flush(done) { done(null, pending); },
+  });
+}
 
 const hopHeaders = ['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade'];
 
@@ -65,14 +90,22 @@ export async function startSessionBridge({ publicUrl, upstream, proxyPort, ca, l
     return response.statusCode === 303 ? sessionCookies(response.headers) : [];
   }
 
-  function answer(res, upstreamResponse, issued = []) {
+  function answer(res, upstreamResponse, issued = [], customize = false) {
     const headers = endToEnd(upstreamResponse.headers);
+    const inject = customize && upstreamResponse.statusCode === 200
+      && /^text\/html\b/i.test(headers['content-type'] ?? '')
+      && (!headers['content-encoding'] || headers['content-encoding'] === 'identity');
+    if (inject) {
+      for (const name of ['content-length', 'etag', 'last-modified', 'accept-ranges']) delete headers[name];
+      headers['cache-control'] = 'no-store';
+    }
     if (issued.length) {
       headers['set-cookie'] = [...issued, ...(headers['set-cookie'] ?? [])];
       headers['cache-control'] = 'no-store';
     }
     res.writeHead(upstreamResponse.statusCode, headers);
-    pipeline(upstreamResponse, res, () => {});
+    if (inject) pipeline(upstreamResponse, hideAccountSignIn(), res, () => {});
+    else pipeline(upstreamResponse, res, () => {});
   }
 
   const server = createServer((req, res) => {
@@ -81,14 +114,19 @@ export async function startSessionBridge({ publicUrl, upstream, proxyPort, ca, l
       return;
     }
     const headers = endToEnd(req.headers);
+    const entry = ['/', '/index.html'].includes(req.url.split('?', 1)[0]);
+    const customize = entry && req.method === 'GET';
+    if (customize) {
+      headers['accept-encoding'] = 'identity';
+      for (const name of ['if-none-match', 'if-modified-since', 'range', 'if-range']) delete headers[name];
+    }
     const backendRequest = { ...options, path: req.url, method: req.method, headers };
     const outgoing = httpsRequest(backendRequest, async response => {
       const document = req.method === 'GET' && (req.headers['sec-fetch-mode'] === 'navigate'
         || (req.headers['sec-fetch-mode'] === undefined && /\btext\/html\b/i.test(req.headers.accept ?? '')));
-      const entry = ['/', '/index.html'].includes(req.url.split('?', 1)[0]);
       if (response.statusCode !== 401 || !document || !entry
         || Number(req.headers['content-length'] ?? 0) !== 0 || req.headers['transfer-encoding']) {
-        answer(res, response);
+        answer(res, response, [], customize);
         return;
       }
       try {
@@ -102,7 +140,7 @@ export async function startSessionBridge({ publicUrl, upstream, proxyPort, ca, l
           ...backendRequest, headers: { ...headers, cookie: mergeCookies(headers.cookie, issued) }, signal,
         });
         response.resume();
-        answer(res, retry, issued);
+        answer(res, retry, issued, customize);
       } catch {
         answer(res, response);
       }

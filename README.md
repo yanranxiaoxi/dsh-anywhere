@@ -57,6 +57,8 @@ DSH 仍使用自己的会话 Cookie。浏览器打开首页时，如果该 Cooki
 
 如需从源码构建，在仓库目录执行 `docker build --pull --no-cache -t dsh-anywhere .`，然后使用上面的启动命令，将镜像名替换为 `dsh-anywhere`，并去掉 `--pull=always`。
 
+远程 Web 页面会隐藏左下角「更多」菜单中的 DeepSeek「登录」项，因为 DSH 的 DeepSeek 账号登录不支持非回环反向代理。「设置」、API Key 配置以及外层的 Keycloak 和本地密码登录不受影响；这只是隐藏菜单入口，不会禁用 DSH 账号功能。
+
 ## AI 提示与启动脚本
 
 - 镜像内置 [AGENTS.md](./AGENTS.md)，由 DSH 作为全局说明在新会话的首个请求中加载，不会覆盖挂载项目自己的 `AGENTS.md`。
@@ -64,6 +66,27 @@ DSH 仍使用自己的会话 Cookie。浏览器打开首页时，如果该 Cooki
 - 从旧版升级时，原来的 `/home/node/.dsh`（包括独立 `dsh-state` 卷内的内容）不会自动迁移。如需保留旧数据，请在替换旧容器前备份并复制到宿主机的 `workspace/.dsh`，确保容器用户 UID/GID `1000` 可读写。
 - 首次启动时，自动从模板创建 `workspace/.dsh-startup.sh`；已有脚本不会被覆盖。用户和 AI 都可编辑。每次容器启动（包括重启和重建），等 DSH 与 OAuth2 Proxy 就绪后，才以普通用户身份在工作区执行脚本。脚本不阻塞服务；失败仅记日志，容器继续运行，不会自动重试。命令应可重复运行、无需交互，且不要写入密钥。只挂载可信的工作区，并像审查应用代码一样审查脚本改动。
 - 例如，需要在每次启动时创建项目缓存目录，可在脚本中添加 `mkdir -p .cache/my-tool`。脚本里的 `export` 仅影响脚本自身及其子进程；DSH 所需的环境变量请通过容器环境注入。
+
+## Unraid：修复工作区权限
+
+如果 DSH 报 `EACCES`，无法在 `/home/node/workspace/.dsh` 下创建目录，请在 **Unraid 宿主机终端**运行以下脚本。将 `ws` 改为 Docker 模板中映射到 `/home/node/workspace` 的实际宿主机路径。
+
+```bash
+ws=/mnt/user/appdata/dsh-anywhere/workspace
+
+chown 1000:1000 "$ws"
+chmod 755 "$ws"
+
+if [ -d "$ws/.dsh" ]; then
+  chown -R 1000:1000 "$ws/.dsh"
+  find "$ws/.dsh" -type d -exec chmod 700 {} +
+  if [ -f "$ws/.dsh/.credentials.yaml" ]; then
+    chmod 600 "$ws/.dsh/.credentials.yaml"
+  fi
+fi
+```
+
+修复后，从 Unraid 的 Docker 页面重启容器。脚本只递归修改 `.dsh`，不会递归修改工作区的项目文件。目录需要执行权限才能进入：工作区用 `755`，`.dsh` 目录用 `700`，只有凭据**文件** `.credentials.yaml` 用 `600`。Unraid 挂载模式选择普通「读写」即可；「读写-从属」和「读写-共享」不会修复文件权限。
 
 ## GitLab 镜像构建
 
