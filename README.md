@@ -61,7 +61,7 @@ DSH 仍使用自己的会话 Cookie。浏览器打开首页时，如果该 Cooki
 
 如需从源码构建，在仓库目录执行 `docker build --pull --no-cache -t dsh-anywhere .`，然后使用上面的启动命令，将镜像名替换为 `dsh-anywhere`，并去掉 `--pull=always`。
 
-远程 Web 页面会隐藏左下角「更多」菜单中的 DeepSeek「登录」项，因为 DSH 的 DeepSeek 账号登录不支持非回环反向代理。「设置」、API Key 配置以及外层的 Keycloak 和本地密码登录不受影响；这只是隐藏菜单入口，不会禁用 DSH 账号功能。
+远程 Web 页面会在未登录 DeepSeek 账号时隐藏左下角「更多」菜单中的「登录」和「意见反馈」，保留「设置」。DeepSeek 账号登录不支持非回环反向代理；隐藏菜单项不影响 API Key 配置或外层的 Keycloak 和本地密码登录，也不会禁用 DSH 账号功能。
 
 ## AI 提示与启动脚本
 
