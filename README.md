@@ -44,7 +44,7 @@ docker run -d --name dsh-anywhere --restart unless-stopped \
 
 ## GitLab 镜像构建
 
-启用 GitLab 项目的 **Container Registry**，并准备能运行 [rootless BuildKit](https://docs.gitlab.com/ci/docker/using_buildkit/#buildkit-rootless) 的 GitLab Runner。每次推送 `main` 都只构建一次，并将同一镜像推送到两个仓库，均使用 `latest` 标签：
+启用 GitLab 项目的 **Container Registry**。构建镜像的 Runner 必须支持 [rootless BuildKit](https://docs.gitlab.com/ci/docker/using_buildkit/#buildkit-rootless)，并具有 `linux`、`docker`、`amd64`、`mpc` 四个标签。其他作业默认只要求 `linux` 和 `docker`。每次推送 `main` 都只构建一次，并将同一镜像推送到两个仓库，均使用 `latest` 标签：
 
 - GitLab Container Registry：`$CI_REGISTRY_IMAGE:latest`
 - Docker Hub：`docker.io/yanranxiaoxi/dsh-anywhere:latest`

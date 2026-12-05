@@ -1,7 +1,11 @@
 stages: [build]
 
+default:
+  tags: [linux, docker]
+
 build-image:
   stage: build
+  tags: [linux, docker, amd64, mpc]
   image:
     name: moby/buildkit:rootless
     entrypoint: [""]
