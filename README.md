@@ -2,7 +2,35 @@
 
 一个基于 **AlmaLinux 10** 的镜像运行 DSH Web 与 OAuth2 Proxy。构建时安装 `@deepseek-ai/dsh@latest` 并复制 `quay.io/oauth2-proxy/oauth2-proxy:latest` 的二进制。DSH 只监听容器内 `127.0.0.1:3080`，仅代理的 `4180` 提供给外部 HTTPS 入口。
 
-## 部署
+## 快速部署（预制镜像）
+
+无需克隆仓库或本地构建。准备好 [Keycloak 客户端和 HTTPS 反向代理](#部署配置)后，在部署目录新建 `dsh.env`（建议权限 `600`），并替换以下示例值：
+
+```dotenv
+DSH_PUBLIC_URL=https://dsh.example.com
+OAUTH2_PROXY_OIDC_ISSUER_URL=https://sso.example.com/realms/team
+OAUTH2_PROXY_CLIENT_ID=dsh
+OAUTH2_PROXY_CLIENT_SECRET=
+OAUTH2_PROXY_COOKIE_SECRET=
+DSH_ALLOWED_EMAILS=alice@example.com
+```
+
+填入 Keycloak 客户端密钥，并用 `openssl rand -hex 16` 生成 Cookie 密钥。已有群组配置时，也可将 `DSH_ALLOWED_EMAILS` 换成 `DSH_ALLOWED_GROUPS`。在运行 HTTPS 反向代理的宿主机执行：
+
+```bash
+mkdir -p workspace
+# 如有必要，为挂载目录授予容器用户 UID/GID 1000 写权限。
+docker run -d --pull=always --name dsh-anywhere --restart unless-stopped \
+  --env-file ./dsh.env -p 127.0.0.1:4180:4180 \
+  -v "$PWD/workspace:/home/node/workspace:Z" \
+  docker.io/yanranxiaoxi/dsh-anywhere:latest
+```
+
+DSH 状态默认保存在挂载的 `workspace/.dsh`，无需在 `dsh.env` 中设置 `DSH_HOME`。反向代理将外部域名的 HTTPS 流量转发到 `http://127.0.0.1:4180`。如果镜像仓库为私有，先对对应仓库执行 `docker login`；也可将镜像名替换为 GitLab 项目 **Deploy → Container Registry** 显示的镜像地址，并使用 `:latest` 标签。
+
+访问配置的 HTTPS 域名并登录。首次进入 DSH 时，运行 `docker exec dsh-anywhere cat /run/dsh-anywhere/launch-url` 获取当前实例的启动链接，在已登录的浏览器中打开；不要公开该链接。
+
+## 部署配置
 
 1. 在 Keycloak 创建启用 **Client authentication** 和 **Standard flow** 的 OIDC 客户端。设置精确的回调 `https://dsh.example.com/oauth2/callback`，使用 Audience mapper 让 `aud` 包含客户端 ID。使用群组名单时，配置名为 `groups` 的 client scope 和同名 Group Membership claim，将 scope 分配给客户端；如果启用了完整路径，变量里也写完整路径。
 2. 将独立域名的 HTTPS 根路径转发到代理端口 `4180`。保留原始 `Host`，支持 WebSocket 升级和流式响应，并禁止外部绕过 HTTPS 入口直接访问代理端口。若配置了可信代理 IP，入口必须覆盖客户端传来的转发头。不要记录 URL 查询参数（DSH 启动链接含凭据）。
@@ -19,26 +47,20 @@
 | `DSH_LOCAL_HTPASSWD_B64` | 可选，本地 bcrypt 账号文件的 Base64 编码；不设置则禁用密码表单 |
 | `DSH_TRUSTED_PROXY_IPS` | 可选，逗号分隔的受信入口代理地址或 CIDR；设置后才接受其转发头 |
 | `DSH_OIDC_CA_B64` | 可选，Keycloak 使用私有 CA 时，提供 Base64 编码的 PEM CA 证书 |
-| `DSH_HOME`、`DEEPSEEK_API_KEY` | 可选，传给 DSH 的状态目录和模型凭据 |
+| `DSH_HOME` | 可选，覆盖 DSH 状态目录；默认为 `/home/node/workspace/.dsh` |
+| `DEEPSEEK_API_KEY` | 可选，传给 DSH 的模型凭据 |
 
 Keycloak 至少配置一种名单；同时配置时须同时匹配**任一允许群组**和**任一允许邮箱**。本地密码账号独立授权，不查 Keycloak 名单；Keycloak 仍须可用以完成代理启动。可用 `htpasswd -nB alice | base64 -w0` 交互生成本地账号变量；Base64 不是加密。
 
-```bash
-docker build --pull --no-cache -t dsh-anywhere .
-mkdir -p workspace
-# 如有必要，为挂载目录授予容器用户 UID/GID 1000 写权限。
-docker run -d --name dsh-anywhere --restart unless-stopped \
-  --env-file ./dsh.env -p 127.0.0.1:4180:4180 \
-  -v "$PWD/workspace:/home/node/workspace:Z" \
-  dsh-anywhere
-```
+DSH 使用自己的会话 Cookie；首次打开启动链接后，通常无需重复操作。这不是单点登录。所有授权用户共享同一套 DSH 权限和工作区，请勿挂载宿主机凭据、Docker socket 或无关目录。
 
-先访问域名，通过 Keycloak 或本地密码表单登录。首次登录 DSH 时，由部署管理员运行 `docker exec dsh-anywhere cat /run/dsh-anywhere/launch-url` 获取当前实例的链接，再通过私密渠道交给授权用户。链接不写入容器日志。DSH 自有 Cookie，从而无需每次都打开链接；这不是单点登录。所有授权用户共享同一套 DSH 权限和工作区，请勿挂载宿主机凭据、Docker socket 或无关目录。
+如需从源码构建，在仓库目录执行 `docker build --pull --no-cache -t dsh-anywhere .`，然后使用上面的启动命令，将镜像名替换为 `dsh-anywhere`，并去掉 `--pull=always`。
 
 ## AI 提示与启动脚本
 
 - 镜像内置 [AGENTS.md](./AGENTS.md)，由 DSH 作为全局说明在新会话的首个请求中加载，不会覆盖挂载项目自己的 `AGENTS.md`。
-- 只有挂载到 `/home/node/workspace` 的文件会在重建后保留。默认 DSH 状态、工作区外安装的软件和用户设置会随旧容器消失。对已有部署，原来的独立 `dsh-state` 卷不会自动迁移。
+- 挂载 `/home/node/workspace` 后，默认的 `.dsh` 目录会随工作区保留，包括配置、已安装的 profile 插件和保存的凭据。请勿将 `.dsh` 提交到 Git，并限制其访问权限。工作区之外的文件不会随容器保留。
+- 从旧版升级时，原来的 `/home/node/.dsh`（包括独立 `dsh-state` 卷内的内容）不会自动迁移。如需保留旧数据，请在替换旧容器前备份并复制到宿主机的 `workspace/.dsh`，确保容器用户 UID/GID `1000` 可读写。
 - 首次启动时，自动从模板创建 `workspace/.dsh-startup.sh`；已有脚本不会被覆盖。用户和 AI 都可编辑。每次容器启动（包括重启和重建），等 DSH 与 OAuth2 Proxy 就绪后，才以普通用户身份在工作区执行脚本。脚本不阻塞服务；失败仅记日志，容器继续运行，不会自动重试。命令应可重复运行、无需交互，且不要写入密钥。只挂载可信的工作区，并像审查应用代码一样审查脚本改动。
 - 例如，需要在每次启动时创建项目缓存目录，可在脚本中添加 `mkdir -p .cache/my-tool`。脚本里的 `export` 仅影响脚本自身及其子进程；DSH 所需的环境变量请通过容器环境注入。
 

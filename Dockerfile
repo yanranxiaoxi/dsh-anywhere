@@ -17,6 +17,7 @@ RUN npm install --global --prefix /usr/local --no-audit --no-fund @deepseek-ai/d
 COPY entrypoint.mjs startup.sh /usr/local/lib/dsh-anywhere/
 COPY AGENTS.md /usr/local/share/dsh-anywhere/agents/AGENTS.md
 ENV HOME=/home/node \
+    DSH_HOME=/home/node/workspace/.dsh \
     DSH_AGENTS_HOME=/usr/local/share/dsh-anywhere/agents
 USER node
 WORKDIR /home/node/workspace
