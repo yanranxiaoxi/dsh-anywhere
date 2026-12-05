@@ -3,7 +3,7 @@ import { request as httpsRequest } from 'node:https';
 import { pipeline, Transform } from 'node:stream';
 import { checkServerIdentity } from 'node:tls';
 
-const accountMenuStyle = '<style>[role="menu"][class*="_signedOutMenu"] [role="menuitem"]:has([data-icon="user-outline"]) { display: none !important; }</style>';
+const accountMenuStyle = '<style>[role="menu"][class*="_signedOutMenu"] [role="menuitem"]:has([data-icon^="dsw-icon-user-outline-"]) { display: none !important; }</style>';
 
 function hideAccountSignIn() {
   const endHead = Buffer.from('</head>');
