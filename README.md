@@ -28,7 +28,7 @@ docker run -d --pull=always --name dsh-anywhere --restart unless-stopped \
 
 DSH 状态默认保存在挂载的 `workspace/.dsh`，无需在 `dsh.env` 中设置 `DSH_HOME`。反向代理将外部域名的 HTTPS 流量转发到 `http://127.0.0.1:4180`。如果镜像仓库为私有，先对对应仓库执行 `docker login`；也可将镜像名替换为 GitLab 项目 **Deploy → Container Registry** 显示的镜像地址，并使用 `:latest` 标签。
 
-访问配置的 HTTPS 域名，通过 Keycloak 或已启用的本地密码表单登录，即可直接进入 DSH。无需打开控制台或复制启动链接。
+访问配置的 HTTPS 域名，通过 Keycloak 或已启用的本地密码表单登录，即可直接进入 DSH。无需打开控制台或复制启动链接。代理会话失效时，已打开的 DSH 页面会提示「重新登录」；点击后登录并返回原页面，不会自动跳转打断当前操作。
 
 ## 部署配置
 
@@ -42,6 +42,8 @@ DSH 状态默认保存在挂载的 `workspace/.dsh`，无需在 `dsh.env` 中设
 | `OAUTH2_PROXY_OIDC_ISSUER_URL` | 必填，Keycloak realm 的 issuer，例如 `https://sso.example.com/realms/team` |
 | `OAUTH2_PROXY_CLIENT_ID`、`OAUTH2_PROXY_CLIENT_SECRET` | 必填，Keycloak 客户端凭据 |
 | `OAUTH2_PROXY_COOKIE_SECRET` | 必填，使用 `openssl rand -hex 16` 生成 |
+| `OAUTH2_PROXY_COOKIE_EXPIRE` | 可选，代理 Cookie 有效期，默认 `12h` |
+| `OAUTH2_PROXY_COOKIE_REFRESH` | 可选，续期间隔；仅启用 Keycloak 时默认 `2m`，启用本地密码表单时必须为 `0`（默认） |
 | `DSH_ALLOWED_GROUPS` | 逗号分隔的群组，例如 `/engineering/dsh,/ops` |
 | `DSH_ALLOWED_EMAILS` | 逗号分隔的 Keycloak 邮箱，例如 `alice@example.com,bob@example.com` |
 | `DSH_LOGIN_BUTTON_TEXT` | 可选，OIDC 登录按钮的完整文字；默认 `使用 Keycloak 登录`，例如 `使用公司账号登录` |
@@ -52,6 +54,8 @@ DSH 状态默认保存在挂载的 `workspace/.dsh`，无需在 `dsh.env` 中设
 | `DEEPSEEK_API_KEY` | 可选，传给 DSH 的模型凭据 |
 
 Keycloak 至少配置一种名单；同时配置时须同时匹配**任一允许群组**和**任一允许邮箱**。本地密码账号独立授权，不查 Keycloak 名单；Keycloak 仍须可用以完成代理启动。可用 `htpasswd -nB alice | base64 -w0` 交互生成本地账号变量；Base64 不是加密。
+
+仅使用 Keycloak 时，超过续期间隔后的下一次请求会触发 OAuth2 Proxy 刷新令牌，成功后 Cookie 有效期重新起算。续期间隔应短于 Keycloak 的访问令牌有效期和 Cookie 有效期；`0` 表示关闭。打开页面时，后台会话检查也可能触发续期，不是严格的空闲超时。Keycloak 的会话上限、刷新令牌过期或撤销仍会要求重新登录。若同时启用本地密码表单，为避免 OAuth2 Proxy 的 OIDC 刷新验证使本地会话提前失效，两种登录均关闭自动续期。
 
 DSH 仍使用自己的会话 Cookie。浏览器打开首页时，如果该 Cookie 缺失或失效，容器内的桥接层会先确认 OAuth2 Proxy 会话有效，再向本地 DSH 兑换 Cookie；启动令牌不会发给浏览器。所有授权用户共享同一套 DSH 权限和工作区，请勿挂载宿主机凭据、Docker socket 或无关目录。
 

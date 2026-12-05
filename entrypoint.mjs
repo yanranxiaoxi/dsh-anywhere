@@ -60,7 +60,14 @@ function configuration() {
   if (emails.some(email => !/^[^\s@*]+@[^\s@*]+\.[^\s@*]+$/u.test(email))) {
     throw new Error('DSH_ALLOWED_EMAILS must contain exact email addresses');
   }
-  return { publicUrl, issuer, clientId, groups, emails, users: localUsers() };
+  const users = localUsers();
+  const cookieExpire = process.env.OAUTH2_PROXY_COOKIE_EXPIRE?.trim() || '12h';
+  const cookieRefresh = process.env.OAUTH2_PROXY_COOKIE_REFRESH?.trim() || (users ? '0' : '2m');
+  // OAuth2 Proxy's OIDC refresh validation rejects local sessions without an ID token.
+  if (users && cookieRefresh !== '0' && cookieRefresh !== '0s') {
+    throw new Error('Set OAUTH2_PROXY_COOKIE_REFRESH=0 or disable DSH_LOCAL_HTPASSWD_B64; OAuth2 Proxy cannot refresh htpasswd sessions');
+  }
+  return { publicUrl, issuer, clientId, groups, emails, users, cookieExpire, cookieRefresh };
 }
 
 function workspaceEnvironment() {
@@ -78,7 +85,7 @@ function prepareStartupScript() {
 }
 
 async function start(config) {
-  const { publicUrl, issuer, clientId, groups, emails, users } = config;
+  const { publicUrl, issuer, clientId, groups, emails, users, cookieExpire, cookieRefresh } = config;
   const temp = mkdtempSync(`${runDir}/instance-`);
   const cert = `${temp}/loopback.crt`;
   const key = `${temp}/loopback.key`;
@@ -147,8 +154,10 @@ async function start(config) {
     `--client-id=${clientId}`, `--redirect-url=${publicUrl.origin}/oauth2/callback`,
     '--code-challenge-method=S256', `--scope=openid profile email${groups.length ? ' groups' : ''}`,
     `--http-address=0.0.0.0:${proxyPort}`,
-    '--cookie-secure=true', '--cookie-samesite=lax', '--cookie-expire=8h',
+    '--cookie-secure=true', '--cookie-samesite=lax',
+    `--cookie-expire=${cookieExpire}`, `--cookie-refresh=${cookieRefresh}`,
     '--pass-host-header=true', '--proxy-websockets=true', '--upstream-timeout=1h',
+    '--api-route=^/api(/|$)',
     '--pass-basic-auth=false', '--pass-user-headers=false', '--request-logging=false',
   ];
   const trusted = list(process.env.DSH_TRUSTED_PROXY_IPS);

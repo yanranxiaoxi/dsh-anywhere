@@ -5,9 +5,49 @@ import { checkServerIdentity } from 'node:tls';
 
 const accountMenuStyle = '<style>[role="menu"][class*="_signedOutMenu"] [role="menuitem"]:has([data-icon^="dsw-icon-user-outline-"]) { display: none !important; }</style>';
 
-function hideAccountSignIn() {
+function watchProxySession() {
+  let pending;
+  let prompt;
+  async function checkSession() {
+    if (prompt || document.visibilityState !== 'visible') return;
+    pending ??= fetch('/oauth2/auth', {
+      cache: 'no-store', credentials: 'same-origin', redirect: 'manual', signal: AbortSignal.timeout(5000),
+    }).then(response => {
+      if (response.status !== 401) return;
+      prompt = document.createElement('dialog');
+      prompt.setAttribute('aria-label', '登录已失效');
+      const heading = document.createElement('h2');
+      heading.textContent = '登录已失效';
+      const message = document.createElement('p');
+      message.textContent = '请重新登录以继续使用 DSH。';
+      const signIn = document.createElement('a');
+      signIn.textContent = '重新登录';
+      signIn.href = `/oauth2/sign_in?rd=${encodeURIComponent(location.pathname + location.search + location.hash)}`;
+      prompt.append(heading, message, signIn);
+      prompt.addEventListener('cancel', () => { prompt.remove(); prompt = undefined; });
+      document.body.append(prompt);
+      prompt.showModal();
+    }).catch(() => {}).finally(() => { pending = undefined; });
+    return pending;
+  }
+
+  const fetchRequest = window.fetch.bind(window);
+  window.fetch = async (...args) => {
+    const response = await fetchRequest(...args);
+    const url = response.url && new URL(response.url);
+    if (url && url.origin === location.origin && /^\/api(?:\/|$)/.test(url.pathname)
+      && (response.status === 401 || response.status === 403)) void checkSession();
+    return response;
+  };
+  document.addEventListener('visibilitychange', checkSession);
+  window.addEventListener('focus', checkSession);
+  window.addEventListener('DOMContentLoaded', checkSession, { once: true });
+  setInterval(checkSession, 60_000);
+}
+
+function customizePage() {
   const endHead = Buffer.from('</head>');
-  const style = Buffer.from(accountMenuStyle);
+  const markup = Buffer.from(`${accountMenuStyle}<script>(${watchProxySession})();</script>`);
   let pending = Buffer.alloc(0);
   let inserted = false;
   return new Transform({
@@ -18,7 +58,7 @@ function hideAccountSignIn() {
       if (at !== -1) {
         inserted = true;
         pending = Buffer.alloc(0);
-        return done(null, Buffer.concat([data.subarray(0, at), style, data.subarray(at)]));
+        return done(null, Buffer.concat([data.subarray(0, at), markup, data.subarray(at)]));
       }
       const split = Math.max(0, data.length - endHead.length + 1);
       pending = data.subarray(split);
@@ -104,7 +144,7 @@ export async function startSessionBridge({ publicUrl, upstream, proxyPort, ca, l
       headers['cache-control'] = 'no-store';
     }
     res.writeHead(upstreamResponse.statusCode, headers);
-    if (inject) pipeline(upstreamResponse, hideAccountSignIn(), res, () => {});
+    if (inject) pipeline(upstreamResponse, customizePage(), res, () => {});
     else pipeline(upstreamResponse, res, () => {});
   }
 
