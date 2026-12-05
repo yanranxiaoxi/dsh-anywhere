@@ -1,93 +1,59 @@
 # dsh-anywhere
 
+一个基于 **AlmaLinux 10** 的镜像运行 DSH Web 与 OAuth2 Proxy。构建时安装 `@deepseek-ai/dsh@latest` 并复制 `quay.io/oauth2-proxy/oauth2-proxy:latest` 的二进制。DSH 只监听容器内 `127.0.0.1:3080`，仅代理的 `4180` 提供给外部 HTTPS 入口。
 
+## 部署
 
-## Getting started
+1. 在 Keycloak 创建启用 **Client authentication** 和 **Standard flow** 的 OIDC 客户端。设置精确的回调 `https://dsh.example.com/oauth2/callback`，使用 Audience mapper 让 `aud` 包含客户端 ID。使用群组名单时，配置名为 `groups` 的 client scope 和同名 Group Membership claim，将 scope 分配给客户端；如果启用了完整路径，变量里也写完整路径。
+2. 将独立域名的 HTTPS 根路径转发到代理端口 `4180`。保留原始 `Host`，支持 WebSocket 升级和流式响应，并禁止外部绕过 HTTPS 入口直接访问代理端口。若配置了可信代理 IP，入口必须覆盖客户端传来的转发头。不要记录 URL 查询参数（DSH 启动链接含凭据）。
+3. 在部署平台注入以下环境变量。**不要**将密钥、密码哈希或配置文件提交到版本库。
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
+| 变量 | 用途 |
+| --- | --- |
+| `DSH_PUBLIC_URL` | 必填，外部 HTTPS 根地址，例如 `https://dsh.example.com` |
+| `OAUTH2_PROXY_OIDC_ISSUER_URL` | 必填，Keycloak realm 的 issuer，例如 `https://sso.example.com/realms/team` |
+| `OAUTH2_PROXY_CLIENT_ID`、`OAUTH2_PROXY_CLIENT_SECRET` | 必填，Keycloak 客户端凭据 |
+| `OAUTH2_PROXY_COOKIE_SECRET` | 必填，使用 `openssl rand -hex 16` 生成 |
+| `DSH_ALLOWED_GROUPS` | 逗号分隔的群组，例如 `/engineering/dsh,/ops` |
+| `DSH_ALLOWED_EMAILS` | 逗号分隔的 Keycloak 邮箱，例如 `alice@example.com,bob@example.com` |
+| `DSH_LOCAL_HTPASSWD_B64` | 可选，本地 bcrypt 账号文件的 Base64 编码；不设置则禁用密码表单 |
+| `DSH_TRUSTED_PROXY_IPS` | 可选，逗号分隔的受信入口代理地址或 CIDR；设置后才接受其转发头 |
+| `DSH_OIDC_CA_B64` | 可选，Keycloak 使用私有 CA 时，提供 Base64 编码的 PEM CA 证书 |
+| `DSH_HOME`、`DEEPSEEK_API_KEY` | 可选，传给 DSH 的状态目录和模型凭据 |
 
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
+Keycloak 至少配置一种名单；同时配置时须同时匹配**任一允许群组**和**任一允许邮箱**。本地密码账号独立授权，不查 Keycloak 名单；Keycloak 仍须可用以完成代理启动。可用 `htpasswd -nB alice | base64 -w0` 交互生成本地账号变量；Base64 不是加密。
 
-## Add your files
-
-* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
-
+```bash
+docker build --pull --no-cache -t dsh-anywhere .
+mkdir -p workspace
+# 如有必要，为挂载目录授予容器用户 UID/GID 1000 写权限。
+docker run -d --name dsh-anywhere --restart unless-stopped \
+  --env-file ./dsh.env -p 127.0.0.1:4180:4180 \
+  -v "$PWD/workspace:/home/node/workspace:Z" \
+  dsh-anywhere
 ```
-cd existing_repo
-git remote add origin https://gitlab.soraharu.com/XiaoXi/dsh-anywhere.git
-git branch -M main
-git push -uf origin main
-```
 
-## Integrate with your tools
+先访问域名，通过 Keycloak 或本地密码表单登录。首次登录 DSH 时，由部署管理员运行 `docker exec dsh-anywhere cat /run/dsh-anywhere/launch-url` 获取当前实例的链接，再通过私密渠道交给授权用户。链接不写入容器日志。DSH 自有 Cookie，从而无需每次都打开链接；这不是单点登录。所有授权用户共享同一套 DSH 权限和工作区，请勿挂载宿主机凭据、Docker socket 或无关目录。
 
-* [Set up project integrations](https://gitlab.soraharu.com/XiaoXi/dsh-anywhere/-/settings/integrations)
+## AI 提示与启动脚本
 
-## Collaborate with your team
+- 镜像内置 [AGENTS.md](./AGENTS.md)，由 DSH 作为全局说明在新会话的首个请求中加载，不会覆盖挂载项目自己的 `AGENTS.md`。
+- 只有挂载到 `/home/node/workspace` 的文件会在重建后保留。默认 DSH 状态、工作区外安装的软件和用户设置会随旧容器消失。对已有部署，原来的独立 `dsh-state` 卷不会自动迁移。
+- 首次启动时，自动从模板创建 `workspace/.dsh-startup.sh`；已有脚本不会被覆盖。用户和 AI 都可编辑。每次容器启动（包括重启和重建），等 DSH 与 OAuth2 Proxy 就绪后，才以普通用户身份在工作区执行脚本。脚本不阻塞服务；失败仅记日志，容器继续运行，不会自动重试。命令应可重复运行、无需交互，且不要写入密钥。只挂载可信的工作区，并像审查应用代码一样审查脚本改动。
+- 例如，需要在每次启动时创建项目缓存目录，可在脚本中添加 `mkdir -p .cache/my-tool`。脚本里的 `export` 仅影响脚本自身及其子进程；DSH 所需的环境变量请通过容器环境注入。
 
-* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+## GitLab 镜像构建
 
-## Test and Deploy
+启用 GitLab 项目的 **Container Registry**，并准备能运行 [rootless BuildKit](https://docs.gitlab.com/ci/docker/using_buildkit/#buildkit-rootless) 的 GitLab Runner。每次推送 `main` 都只构建一次，并将同一镜像推送到两个仓库，均使用 `latest` 标签：
 
-Use the built-in continuous integration in GitLab.
+- GitLab Container Registry：`$CI_REGISTRY_IMAGE:latest`
+- Docker Hub：`docker.io/yanranxiaoxi/dsh-anywhere:latest`
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
+在 Docker Hub 创建 `yanranxiaoxi/dsh-anywhere` 仓库，并在 GitLab 的 **Settings → CI/CD → Variables** 添加：
 
-***
+- `DOCKERHUB_USERNAME`：`yanranxiaoxi`。
+- `DOCKERHUB_PASSWORD`：建议填入 Docker Hub 具有 **Read & Write** 权限的个人访问令牌。将变量设为 **Masked and hidden**，关闭变量展开；若 `main` 是受保护分支，也勾选 **Protect variable**。
 
-# Editing this README
+这两个变量只控制 Docker Hub 登录凭据，不改变推送目标。GitLab 容器仓库使用内置凭据，无需额外设置。
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
-
-## Suggestions for a good README
-
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
-
-## Name
-Choose a self-explaining name for your project.
-
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
-
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
-
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
-
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
-
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
-
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
-
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
-
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
-
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
-
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
-
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
-
-## License
-For open source projects, say how it is licensed.
-
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+`main` 仍支持手动和定时构建；如需设置定时任务，在 **Build → Pipeline schedules → New schedule** 选择 `main` 和所需 Cron 周期。每次构建均拉取最新基础镜像并禁用构建缓存。两个仓库独立接收推送，失败的流水线仍可能已经更新其中一个仓库。流水线不会重启运行中的容器；部署端需另行拉取并重建容器。
