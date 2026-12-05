@@ -3,12 +3,14 @@ import { accessSync, chmodSync, constants, copyFileSync, lstatSync, mkdtempSync,
 import { get } from 'node:https';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
+import { startSessionBridge } from './session-bridge.mjs';
 
 const workspace = '/home/node/workspace';
 const startupFile = `${workspace}/.dsh-startup.sh`;
 const runDir = '/run/dsh-anywhere';
 const launchFile = `${runDir}/launch-url`;
 const port = 3080;
+const proxyPort = 4180;
 const upstream = `https://127.0.0.1:${port}`;
 
 function required(name) {
@@ -81,11 +83,14 @@ async function start(config) {
   const key = `${temp}/loopback.key`;
   const children = new Set();
   let stopping = false;
+  let bridge;
+  let launchQuery;
 
   function stop(code) {
     if (stopping) return;
     stopping = true;
     process.exitCode = code;
+    bridge?.close();
     for (const child of children) child.kill('SIGTERM');
     const timer = setTimeout(() => {
       for (const child of children) child.kill('SIGKILL');
@@ -138,7 +143,7 @@ async function start(config) {
     '--provider=keycloak-oidc', `--oidc-issuer-url=${issuer.href.replace(/\/$/, '')}`,
     `--client-id=${clientId}`, `--redirect-url=${publicUrl.origin}/oauth2/callback`,
     '--code-challenge-method=S256', `--scope=openid profile email${groups.length ? ' groups' : ''}`,
-    '--http-address=0.0.0.0:4180', `--upstream=${upstream}`,
+    `--http-address=0.0.0.0:${proxyPort}`,
     '--cookie-secure=true', '--cookie-samesite=lax', '--cookie-expire=8h',
     '--pass-host-header=true', '--proxy-websockets=true', '--upstream-timeout=1h',
     '--pass-basic-auth=false', '--pass-user-headers=false', '--request-logging=false',
@@ -165,6 +170,13 @@ async function start(config) {
     args.push(`--provider-ca-file=${file}`, '--use-system-trust-store=true');
   }
 
+  bridge = await startSessionBridge({ publicUrl, upstream, proxyPort, ca: readFileSync(cert), launchQuery: () => launchQuery });
+  if (stopping) {
+    bridge.close();
+    return;
+  }
+  args.push(`--upstream=${bridge.url}`);
+
   const dsh = launch('dsh', [
     '--profile', 'web', '--no-open', '--host', '127.0.0.1', '--port', String(port),
     '--public-url', publicUrl.href, '--trusted-host', publicUrl.host, '--tls-cert', cert, '--tls-key', key,
@@ -178,8 +190,9 @@ async function start(config) {
     try {
       const url = new URL(line.slice(prefix.length));
       if (url.origin !== publicUrl.origin || url.pathname !== '/' || !url.search) throw new Error();
+      launchQuery = url.search;
       writeFileSync(launchFile, `${url.href}\n`, { mode: 0o600 });
-      console.log('DSH started; retrieve its launch URL from /run/dsh-anywhere/launch-url');
+      console.log('DSH started; browser sessions are established through OAuth2 Proxy');
     } catch {
       console.error('Could not record the DSH launch URL');
       stop(1);

@@ -14,7 +14,7 @@ RUN dnf -y install --setopt=install_weak_deps=False ca-certificates catatonit gi
 RUN npm install --global --prefix /usr/local --no-audit --no-fund @deepseek-ai/dsh@latest \
     && npm cache clean --force
 
-COPY entrypoint.mjs startup.sh /usr/local/lib/dsh-anywhere/
+COPY entrypoint.mjs session-bridge.mjs startup.sh /usr/local/lib/dsh-anywhere/
 COPY AGENTS.md /usr/local/share/dsh-anywhere/agents/AGENTS.md
 ENV HOME=/home/node \
     DSH_HOME=/home/node/workspace/.dsh \

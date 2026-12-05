@@ -28,7 +28,7 @@ docker run -d --pull=always --name dsh-anywhere --restart unless-stopped \
 
 DSH 状态默认保存在挂载的 `workspace/.dsh`，无需在 `dsh.env` 中设置 `DSH_HOME`。反向代理将外部域名的 HTTPS 流量转发到 `http://127.0.0.1:4180`。如果镜像仓库为私有，先对对应仓库执行 `docker login`；也可将镜像名替换为 GitLab 项目 **Deploy → Container Registry** 显示的镜像地址，并使用 `:latest` 标签。
 
-访问配置的 HTTPS 域名并登录。首次进入 DSH 时，运行 `docker exec dsh-anywhere cat /run/dsh-anywhere/launch-url` 获取当前实例的启动链接，在已登录的浏览器中打开；不要公开该链接。
+访问配置的 HTTPS 域名，通过 Keycloak 或已启用的本地密码表单登录，即可直接进入 DSH。无需打开控制台或复制启动链接。
 
 ## 部署配置
 
@@ -52,7 +52,7 @@ DSH 状态默认保存在挂载的 `workspace/.dsh`，无需在 `dsh.env` 中设
 
 Keycloak 至少配置一种名单；同时配置时须同时匹配**任一允许群组**和**任一允许邮箱**。本地密码账号独立授权，不查 Keycloak 名单；Keycloak 仍须可用以完成代理启动。可用 `htpasswd -nB alice | base64 -w0` 交互生成本地账号变量；Base64 不是加密。
 
-DSH 使用自己的会话 Cookie；首次打开启动链接后，通常无需重复操作。这不是单点登录。所有授权用户共享同一套 DSH 权限和工作区，请勿挂载宿主机凭据、Docker socket 或无关目录。
+DSH 仍使用自己的会话 Cookie。浏览器打开首页时，如果该 Cookie 缺失或失效，容器内的桥接层会先确认 OAuth2 Proxy 会话有效，再向本地 DSH 兑换 Cookie；启动令牌不会发给浏览器。所有授权用户共享同一套 DSH 权限和工作区，请勿挂载宿主机凭据、Docker socket 或无关目录。
 
 如需从源码构建，在仓库目录执行 `docker build --pull --no-cache -t dsh-anywhere .`，然后使用上面的启动命令，将镜像名替换为 `dsh-anywhere`，并去掉 `--pull=always`。
 

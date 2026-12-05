@@ -1,0 +1,160 @@
+import { createServer, request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
+import { pipeline } from 'node:stream';
+import { checkServerIdentity } from 'node:tls';
+
+const hopHeaders = ['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade'];
+
+function endToEnd(headers) {
+  const clean = { ...headers };
+  for (const name of [...hopHeaders, ...(headers.connection ?? '').toLowerCase().split(',').map(value => value.trim())]) {
+    delete clean[name];
+  }
+  return clean;
+}
+
+function requestResponse(request, options) {
+  return new Promise((resolve, reject) => {
+    const outgoing = request(options, resolve);
+    outgoing.once('error', reject);
+    outgoing.end();
+  });
+}
+
+function sessionCookies(headers) {
+  const cookies = headers['set-cookie'] ?? [];
+  return cookies.filter(cookie => /(?:^|;\s*)secure(?:;|$)/i.test(cookie)
+    && /(?:^|;\s*)httponly(?:;|$)/i.test(cookie) && !/;\s*domain=/i.test(cookie));
+}
+
+function mergeCookies(original, issued) {
+  const pairs = new Map();
+  for (const part of [...(original ?? '').split(';'), ...issued.map(cookie => cookie.split(';', 1)[0])]) {
+    const index = part.indexOf('=');
+    if (index > 0) pairs.set(part.slice(0, index).trim(), part.slice(index + 1).trim());
+  }
+  return [...pairs].map(pair => pair.join('=')).join('; ');
+}
+
+export async function startSessionBridge({ publicUrl, upstream, proxyPort, ca, launchQuery }) {
+  const backend = new URL(upstream);
+  const options = {
+    hostname: backend.hostname, port: backend.port, ca, servername: '',
+    // The HTTP Host is public, but the TLS certificate identifies the loopback listener.
+    checkServerIdentity: (_, certificate) => checkServerIdentity(backend.hostname, certificate),
+  };
+  const host = publicUrl.host;
+  const sockets = new Set();
+
+  function valid(req) {
+    return req.headers.host === host && req.url.startsWith('/') && !req.url.startsWith('//');
+  }
+
+  async function exchange(req, signal) {
+    // Independently check the proxy session: loopback is not an authentication boundary.
+    const auth = await requestResponse(httpRequest, {
+      hostname: '127.0.0.1', port: proxyPort, path: '/oauth2/auth', signal,
+      headers: { host, cookie: req.headers.cookie ?? '' },
+    });
+    auth.resume();
+    if (auth.statusCode !== 202) return [];
+    const query = launchQuery();
+    if (!query) return [];
+    const response = await requestResponse(httpsRequest, { ...options, path: `/${query}`, headers: { host }, signal });
+    response.resume();
+    return response.statusCode === 303 ? sessionCookies(response.headers) : [];
+  }
+
+  function answer(res, upstreamResponse, issued = []) {
+    const headers = endToEnd(upstreamResponse.headers);
+    if (issued.length) {
+      headers['set-cookie'] = [...issued, ...(headers['set-cookie'] ?? [])];
+      headers['cache-control'] = 'no-store';
+    }
+    res.writeHead(upstreamResponse.statusCode, headers);
+    pipeline(upstreamResponse, res, () => {});
+  }
+
+  const server = createServer((req, res) => {
+    if (!valid(req)) {
+      res.writeHead(400).end();
+      return;
+    }
+    const headers = endToEnd(req.headers);
+    const backendRequest = { ...options, path: req.url, method: req.method, headers };
+    const outgoing = httpsRequest(backendRequest, async response => {
+      const document = req.method === 'GET' && (req.headers['sec-fetch-mode'] === 'navigate'
+        || (req.headers['sec-fetch-mode'] === undefined && /\btext\/html\b/i.test(req.headers.accept ?? '')));
+      const entry = ['/', '/index.html'].includes(req.url.split('?', 1)[0]);
+      if (response.statusCode !== 401 || !document || !entry
+        || Number(req.headers['content-length'] ?? 0) !== 0 || req.headers['transfer-encoding']) {
+        answer(res, response);
+        return;
+      }
+      try {
+        const signal = AbortSignal.timeout(5000);
+        const issued = await exchange(req, signal);
+        if (!issued.length) {
+          answer(res, response);
+          return;
+        }
+        const retry = await requestResponse(httpsRequest, {
+          ...backendRequest, headers: { ...headers, cookie: mergeCookies(headers.cookie, issued) }, signal,
+        });
+        response.resume();
+        answer(res, retry, issued);
+      } catch {
+        answer(res, response);
+      }
+    });
+    outgoing.once('error', err => {
+      if (res.destroyed) return;
+      console.error(`DSH bridge upstream request failed: ${err.code ?? 'unknown error'}`);
+      if (!res.headersSent) res.writeHead(502).end();
+      else res.destroy();
+    });
+    res.once('close', () => outgoing.destroy());
+    req.pipe(outgoing);
+  });
+
+  server.on('upgrade', (req, socket, head) => {
+    socket.on('error', () => socket.destroy());
+    if (!valid(req) || req.headers.upgrade?.toLowerCase() !== 'websocket') {
+      socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    const outgoing = httpsRequest({
+      ...options, path: req.url, method: req.method,
+      headers: { ...endToEnd(req.headers), connection: 'Upgrade', upgrade: 'websocket' },
+    });
+    socket.once('close', () => outgoing.destroy());
+    outgoing.once('upgrade', (response, peer, remainder) => {
+      socket.write(`HTTP/1.1 101 Switching Protocols\r\n${response.rawHeaders.map((value, i) => i % 2 ? `${value}\r\n` : `${value}: `).join('')}\r\n`);
+      if (remainder.length) socket.write(remainder);
+      if (head.length) peer.write(head);
+      pipeline(socket, peer, () => {});
+      pipeline(peer, socket, () => {});
+    });
+    outgoing.once('response', response => {
+      response.resume();
+      socket.end(`HTTP/1.1 ${response.statusCode} ${response.statusMessage}\r\nConnection: close\r\n\r\n`);
+    });
+    outgoing.once('error', () => socket.destroy());
+    outgoing.end();
+  });
+  server.on('connection', socket => {
+    sockets.add(socket);
+    socket.once('close', () => sockets.delete(socket));
+  });
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  return {
+    url: `http://127.0.0.1:${server.address().port}`,
+    close() {
+      server.close();
+      for (const socket of sockets) socket.destroy();
+    },
+  };
+}
