@@ -2,5 +2,7 @@
 !Dockerfile
 !entrypoint.mjs
 !session-bridge.mjs
+!templates/
+!templates/sign_in.html
 !AGENTS.md
 !startup.sh

@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>登录 · DSH Anywhere</title>
+  <style>
+    :root { color-scheme: light dark; --bg: #f4f6fa; --card: #fff; --text: #182230; --muted: #526174; --line: #cbd5e1; --accent: #2854d8; --alert: #a12622; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg: #111722; --card: #1b2432; --text: #f1f5f9; --muted: #aebccd; --line: #55647b; --accent: #315be0; --alert: #ff9d97; }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 1.25rem; background: var(--bg); color: var(--text); font: 1rem/1.5 system-ui, sans-serif; }
+    main { width: min(100%, 25rem); padding: clamp(1.25rem, 6vw, 2.25rem); border: 1px solid var(--line); border-radius: 1rem; background: var(--card); }
+    h1 { margin: 0; text-align: center; font-size: 1.55rem; }
+    header p { margin: .35rem 0 1.5rem; text-align: center; color: var(--muted); }
+    button, input:not([type=hidden]) { width: 100%; min-height: 2.75rem; padding: .55rem .8rem; border-radius: .5rem; font: inherit; }
+    button { border: 1px solid transparent; cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
+    .primary { background: var(--accent); color: #fff; }
+    .secondary, input { color: var(--text); background: var(--card); border: 1px solid var(--line); }
+    button:hover { filter: brightness(.94); }
+    :focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+    label { display: block; margin: .65rem 0 .25rem; font-size: .9rem; }
+    .divider { display: flex; gap: .75rem; align-items: center; margin: 1.2rem 0 .6rem; color: var(--muted); font-size: .875rem; }
+    .divider::before, .divider::after { content: ''; flex: 1; border-top: 1px solid var(--line); }
+    .secondary { margin-top: 1rem; }
+    .notice { color: var(--muted); font-size: .875rem; }
+    [role=alert] { color: var(--alert); font-size: .9rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>DSH Anywhere</h1>
+      <p>登录以进入工作区</p>
+    </header>
+    {{if eq .StatusCode 400 401}}
+    <p role="alert">{{if eq .StatusCode 400}}请输入用户名。{{else}}用户名或密码不正确。{{end}}</p>
+    {{end}}
+    {{if .SignInMessage}}<p class="notice">{{.SignInMessage}}</p>{{end}}
+    <form method="get" action="{{.ProxyPrefix}}/start">
+      <input type="hidden" name="rd" value="{{.Redirect}}">
+      <button type="submit" class="primary">{{.ProviderName}}</button>
+    </form>
+    {{if .CustomLogin}}
+    <div class="divider">或使用本地账号</div>
+    <form method="post" action="{{.ProxyPrefix}}/sign_in">
+      <input type="hidden" name="rd" value="{{.Redirect}}">
+      <label for="username">用户名</label>
+      <input id="username" name="username" autocomplete="username" required>
+      <label for="local-secret">密码</label>
+      <input id="local-secret" name="password" type="password" autocomplete="current-password" required>
+      <button type="submit" class="secondary">登录</button>
+    </form>
+    {{end}}
+  </main>
+  <script>
+    if (location.hash) {
+      for (const field of document.getElementsByName('rd')) {
+        field.value = field.value.split('#', 1)[0] + location.hash;
+      }
+    }
+  </script>
+</body>
+</html>

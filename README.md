@@ -44,6 +44,7 @@ DSH 状态默认保存在挂载的 `workspace/.dsh`，无需在 `dsh.env` 中设
 | `OAUTH2_PROXY_COOKIE_SECRET` | 必填，使用 `openssl rand -hex 16` 生成 |
 | `DSH_ALLOWED_GROUPS` | 逗号分隔的群组，例如 `/engineering/dsh,/ops` |
 | `DSH_ALLOWED_EMAILS` | 逗号分隔的 Keycloak 邮箱，例如 `alice@example.com,bob@example.com` |
+| `DSH_LOGIN_BUTTON_TEXT` | 可选，OIDC 登录按钮的完整文字；默认 `使用 Keycloak 登录`，例如 `使用公司账号登录` |
 | `DSH_LOCAL_HTPASSWD_B64` | 可选，本地 bcrypt 账号文件的 Base64 编码；不设置则禁用密码表单 |
 | `DSH_TRUSTED_PROXY_IPS` | 可选，逗号分隔的受信入口代理地址或 CIDR；设置后才接受其转发头 |
 | `DSH_OIDC_CA_B64` | 可选，Keycloak 使用私有 CA 时，提供 Base64 编码的 PEM CA 证书 |

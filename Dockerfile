@@ -15,6 +15,7 @@ RUN npm install --global --prefix /usr/local --no-audit --no-fund @deepseek-ai/d
     && npm cache clean --force
 
 COPY entrypoint.mjs session-bridge.mjs startup.sh /usr/local/lib/dsh-anywhere/
+COPY templates/sign_in.html /usr/local/lib/dsh-anywhere/templates/sign_in.html
 COPY AGENTS.md /usr/local/share/dsh-anywhere/agents/AGENTS.md
 ENV HOME=/home/node \
     DSH_HOME=/home/node/workspace/.dsh \

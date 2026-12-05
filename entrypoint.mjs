@@ -3,6 +3,7 @@ import { accessSync, chmodSync, constants, copyFileSync, lstatSync, mkdtempSync,
 import { get } from 'node:https';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { startSessionBridge } from './session-bridge.mjs';
 
 const workspace = '/home/node/workspace';
@@ -141,6 +142,8 @@ async function start(config) {
 
   const args = [
     '--provider=keycloak-oidc', `--oidc-issuer-url=${issuer.href.replace(/\/$/, '')}`,
+    `--custom-templates-dir=${fileURLToPath(new URL('./templates/', import.meta.url))}`,
+    `--provider-display-name=${process.env.DSH_LOGIN_BUTTON_TEXT?.trim() || '使用 Keycloak 登录'}`,
     `--client-id=${clientId}`, `--redirect-url=${publicUrl.origin}/oauth2/callback`,
     '--code-challenge-method=S256', `--scope=openid profile email${groups.length ? ' groups' : ''}`,
     `--http-address=0.0.0.0:${proxyPort}`,
