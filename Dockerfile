@@ -12,6 +12,7 @@ RUN dnf -y install --setopt=install_weak_deps=False ca-certificates catatonit gi
     && install -d -o node -g node -m 0700 /run/dsh-anywhere \
     && install -d -o node -g node -m 0755 /home/node/workspace
 RUN npm install --global --prefix /usr/local --no-audit --no-fund @deepseek-ai/dsh@latest \
+    && npm install --global --prefix /usr/local --no-audit --no-fund --ignore-scripts pnpm@latest \
     && npm cache clean --force
 
 COPY entrypoint.mjs session-bridge.mjs startup.sh /usr/local/lib/dsh-anywhere/
@@ -22,7 +23,7 @@ ENV HOME=/home/node \
     DSH_AGENTS_HOME=/usr/local/share/dsh-anywhere/agents
 USER node
 WORKDIR /home/node/workspace
-RUN dsh --help >/dev/null && oauth2-proxy --version \
+RUN dsh --help >/dev/null && oauth2-proxy --version && pnpm --version \
     && node --check /usr/local/lib/dsh-anywhere/entrypoint.mjs
 
 EXPOSE 4180
